@@ -17,6 +17,7 @@ st.set_page_config(
 )
 
 
+
 # =========================================================
 # 2. CUSTOM DESIGN
 # =========================================================
@@ -26,28 +27,34 @@ st.markdown("""
 
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
+/* Main application */
 .stApp {
-    background-color: #0B1120;
-    color: #F1F5F9;
+    background-color: #FFFDF8;
+    color: #432A25;
     font-family: 'Inter', sans-serif;
 }
 
+/* Sidebar */
 [data-testid="stSidebar"] {
-    background-color: #111827;
+    background-color: #F1E8DF;
 }
 
+/* Headings */
 h1, h2, h3 {
-    color: #F8FAFC;
+    color: #432A25 !important;
     font-family: 'Inter', sans-serif;
 }
 
-p, label, span {
+/* General text */
+p, label {
+    color: #432A25;
     font-family: 'Inter', sans-serif;
 }
 
+/* Buttons */
 .stButton > button {
-    background-color: #2563EB;
-    color: white;
+    background-color: #8B302D;
+    color: #FFFFFF !important;
     border-radius: 8px;
     border: none;
     padding: 0.6rem 1.2rem;
@@ -55,26 +62,58 @@ p, label, span {
 }
 
 .stButton > button:hover {
-    background-color: #1D4ED8;
-    color: white;
+    background-color: #6F2422;
+    color: #FFFFFF !important;
+    border: none;
 }
 
+/* Metrics */
 [data-testid="stMetric"] {
-    background-color: #172033;
-    border: 1px solid #26344D;
+    background-color: #F1E8DF;
+    border: 1px solid #D8C5B5;
     padding: 18px;
     border-radius: 12px;
 }
 
+[data-testid="stMetricLabel"],
+[data-testid="stMetricValue"] {
+    color: #432A25 !important;
+}
+
+/* Text areas */
 .stTextArea textarea {
-    background-color: #172033;
-    color: #F1F5F9;
-    border: 1px solid #334155;
+    background-color: #FFFFFF;
+    color: #432A25;
+    border: 1px solid #D8C5B5;
+    border-radius: 10px;
+}
+
+/* Input fields */
+.stTextInput input {
+    background-color: #FFFFFF;
+    color: #432A25;
+    border: 1px solid #D8C5B5;
+    border-radius: 8px;
+}
+
+/* Select boxes */
+.stSelectbox div[data-baseweb="select"] {
+    background-color: #FFFFFF;
+}
+
+/* Dividers */
+hr {
+    border-color: #D8C5B5;
+}
+
+/* Alerts */
+[data-testid="stAlert"] {
     border-radius: 10px;
 }
 
 </style>
 """, unsafe_allow_html=True)
+
 
 
 # =========================================================
