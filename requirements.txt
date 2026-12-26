@@ -1,7 +1,11 @@
 streamlit
+streamlit
 pandas
 joblib
 scikit-learn
 scipy
-matplotlib
-seaborn
+requests
+beautifulsoup4
+pypdf
+youtube-transcript-api
+tavily-python

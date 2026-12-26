@@ -3,11 +3,49 @@ import streamlit as st
 import pandas as pd
 import joblib
 import re
+import requests
+import socket
+import ipaddress
+import sys
+
+from io import BytesIO
 from pathlib import Path
+from urllib.parse import urlparse, parse_qs
+from bs4 import BeautifulSoup
+from pypdf import PdfReader
+from youtube_transcript_api import YouTubeTranscriptApi
 
 
 # =========================================================
-# 1. PAGE CONFIGURATION
+# 1. PROJECT PATHS AND IMPORTS
+# =========================================================
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.evidence_search import search_evidence
+
+
+MODELS_DIR = PROJECT_ROOT / "models"
+
+
+# IMPORTANT:
+# Change these filenames if your files in the models folder
+# have different names.
+
+MODEL_PATHS = {
+    "Logistic Regression": MODELS_DIR / "logistic_regression.pkl",
+    "Naive Bayes": MODELS_DIR / "naive_bayes.pkl",
+    "Linear SVM": MODELS_DIR / "linear_svm.pkl",
+}
+
+VECTORIZER_PATH = MODELS_DIR / "tfidf_vectorizer.pkl"
+
+
+# =========================================================
+# 2. PAGE CONFIGURATION
 # =========================================================
 
 st.set_page_config(
@@ -19,121 +57,73 @@ st.set_page_config(
 
 
 # =========================================================
-# 2. CUSTOM DESIGN
+# 3. CUSTOM DESIGN
 # =========================================================
 
 st.markdown("""
 <style>
 
-/* Main application */
 .stApp {
-    background-color: #FFFDF8;
-    color: #432A25;
+    background-color: #F7F8FC;
+    color: #20243A;
 }
 
-/* Main content layout */
-.block-container {
-    max-width: 1200px;
-    padding-top: 2.5rem;
-    padding-bottom: 3rem;
+[data-testid="stSidebar"] {
+    background-color: #EEF0F8;
 }
 
-/* Headings */
 h1, h2, h3 {
-    color: #432A25 !important;
-    font-weight: 700 !important;
+    color: #20243A;
 }
 
-h1 {
-    letter-spacing: -1px;
+.main-title {
+    font-size: 48px;
+    font-weight: 800;
+    color: #29335C;
+    margin-bottom: 0;
 }
 
-/* Regular text */
-p, label, span {
-    color: #432A25;
+.subtitle {
+    font-size: 18px;
+    color: #737B96;
+    margin-top: 4px;
 }
 
-/* Sidebar */
-section[data-testid="stSidebar"] {
-    background-color: #F1E8DF;
-}
-
-section[data-testid="stSidebar"] h1,
-section[data-testid="stSidebar"] h2,
-section[data-testid="stSidebar"] p {
-    color: #432A25 !important;
-}
-
-/* Buttons */
-.stButton > button {
-    background-color: #8B302D;
-    color: white !important;
-    border: none;
-    border-radius: 9px;
-    font-weight: 600;
-    padding: 0.55rem 1.2rem;
-    transition: background-color 0.2s ease;
-}
-
-.stButton > button:hover {
-    background-color: #6F2422;
-    color: white !important;
-    border: none;
-}
-
-/* Text area */
-.stTextArea textarea {
-    background-color: #FFFFFF;
-    color: #432A25;
-    border: 1px solid #D8C5B5;
-    border-radius: 9px;
-}
-
-.stTextArea textarea:focus {
-    border-color: #8B302D;
-    box-shadow: 0 0 0 1px #8B302D;
-}
-
-/* Metric cards */
-[data-testid="stMetric"] {
-    background-color: #F1E8DF;
-    border: 1px solid #D8C5B5;
-    border-radius: 12px;
-    padding: 18px;
-}
-
-/* Expanders */
-[data-testid="stExpander"] {
-    background-color: #FFFDF8;
-    border: 1px solid #D8C5B5;
-    border-radius: 10px;
-}
-
-/* Dataframes */
-[data-testid="stDataFrame"] {
-    border: 1px solid #D8C5B5;
-    border-radius: 10px;
-}
-
-/* Horizontal dividers */
-hr {
-    border-color: #D8C5B5;
-}
-
-/* Footer */
-.shynba-footer {
-    text-align: center;
-    color: #80665B;
-    font-size: 0.85rem;
-    padding: 1.5rem 0;
-}
-
-/* Brand accent */
-.brand-accent {
-    color: #8B302D;
+.section-title {
+    font-size: 25px;
     font-weight: 700;
-    letter-spacing: 2px;
-    font-size: 0.8rem;
+    color: #29335C;
+}
+
+.result-card {
+    padding: 22px;
+    border-radius: 14px;
+    background-color: white;
+    border: 1px solid #E5E7F0;
+    margin-bottom: 15px;
+}
+
+.small-text {
+    color: #737B96;
+    font-size: 14px;
+}
+
+div.stButton > button {
+    border-radius: 9px;
+    border: none;
+    background-color: #4856A6;
+    color: white;
+    font-weight: 600;
+    padding: 10px 18px;
+}
+
+div.stButton > button:hover {
+    background-color: #354286;
+    color: white;
+}
+
+a {
+    color: #4856A6 !important;
 }
 
 </style>
@@ -141,727 +131,1138 @@ hr {
 
 
 # =========================================================
-# 3. PROJECT PATHS
+# 4. SESSION STATE
 # =========================================================
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+if "analyzed_article" not in st.session_state:
+    st.session_state.analyzed_article = ""
 
-MODEL_DIR = BASE_DIR / "models"
+if "predictions" not in st.session_state:
+    st.session_state.predictions = None
 
-METRICS_PATH = (
-    BASE_DIR
-    / "data"
-    / "processed"
-    / "model_metrics.csv"
-)
+if "analysis_text" not in st.session_state:
+    st.session_state.analysis_text = ""
 
 
 # =========================================================
-# 4. LOAD MODELS
+# 5. LOAD MACHINE LEARNING MODELS
 # =========================================================
 
 @st.cache_resource
 def load_models():
 
-    models = {
-        "Logistic Regression": joblib.load(
-            MODEL_DIR / "logistic_regression.pkl"
-        ),
+    loaded_models = {}
+    errors = []
 
-        "Naive Bayes": joblib.load(
-            MODEL_DIR / "naive_bayes.pkl"
-        ),
+    for model_name, model_path in MODEL_PATHS.items():
 
-        "Linear SVM": joblib.load(
-            MODEL_DIR / "linear_svm.pkl"
+        if not model_path.exists():
+            errors.append(
+                f"{model_name}: file not found ({model_path.name})"
+            )
+            continue
+
+        try:
+            loaded_models[model_name] = joblib.load(model_path)
+
+        except Exception as error:
+            errors.append(
+                f"{model_name}: {error}"
+            )
+
+    vectorizer = None
+
+    if VECTORIZER_PATH.exists():
+        try:
+            vectorizer = joblib.load(VECTORIZER_PATH)
+
+        except Exception as error:
+            errors.append(
+                f"Vectorizer: {error}"
+            )
+    else:
+        errors.append(
+            f"Vectorizer file not found ({VECTORIZER_PATH.name})"
         )
+
+    return loaded_models, vectorizer, errors
+
+
+models, vectorizer, model_errors = load_models()
+
+
+# =========================================================
+# 6. TEXT PREPROCESSING
+# =========================================================
+
+def preprocess_text(text):
+
+    text = str(text)
+
+    text = text.lower()
+
+    text = re.sub(r"http\S+|www\S+", " ", text)
+
+    text = re.sub(r"<.*?>", " ", text)
+
+    text = re.sub(r"[^a-zA-Z\s]", " ", text)
+
+    text = re.sub(r"\s+", " ", text)
+
+    return text.strip()
+
+
+# =========================================================
+# 7. URL VALIDATION
+# =========================================================
+
+def validate_public_url(url):
+
+    try:
+
+        parsed = urlparse(url)
+
+        if parsed.scheme not in ("http", "https"):
+            return False
+
+        if not parsed.hostname:
+            return False
+
+        hostname = parsed.hostname.lower()
+
+        if hostname in ("localhost",):
+            return False
+
+        addresses = socket.getaddrinfo(
+            hostname,
+            None,
+            proto=socket.IPPROTO_TCP
+        )
+
+        for address in addresses:
+
+            ip = ipaddress.ip_address(address[4][0])
+
+            if (
+                ip.is_private
+                or ip.is_loopback
+                or ip.is_link_local
+                or ip.is_reserved
+                or ip.is_multicast
+                or ip.is_unspecified
+            ):
+                return False
+
+        return True
+
+    except Exception:
+        return False
+
+
+# =========================================================
+# 8. EXTRACT TEXT FROM HTML AND PDF
+# =========================================================
+
+def extract_article_text(url):
+
+    current_url = url
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 Shynba/1.0"
     }
 
-    return models
+    max_redirects = 4
+    max_size = 5 * 1024 * 1024
 
+    for _ in range(max_redirects + 1):
 
-@st.cache_resource
-def load_vectorizer():
+        if not validate_public_url(current_url):
+            raise ValueError(
+                "This URL is not considered safe to access."
+            )
 
-    return joblib.load(
-        MODEL_DIR / "tfidf_vectorizer.pkl"
-    )
+        response = requests.get(
+            current_url,
+            headers=headers,
+            timeout=15,
+            stream=True,
+            allow_redirects=False
+        )
 
+        if response.is_redirect or response.is_permanent_redirect:
 
-@st.cache_data
-def load_metrics():
+            location = response.headers.get("Location")
 
-    if not METRICS_PATH.exists():
-        return None
+            if not location:
+                raise ValueError("Invalid redirect.")
 
-    return pd.read_csv(METRICS_PATH)
+            current_url = requests.compat.urljoin(
+                current_url,
+                location
+            )
+
+            response.close()
+            continue
+
+        if response.status_code != 200:
+            raise ValueError(
+                f"Website returned status code {response.status_code}."
+            )
+
+        content_type = response.headers.get(
+            "Content-Type", ""
+        ).lower()
+
+        content = bytearray()
+
+        for chunk in response.iter_content(8192):
+
+            if not chunk:
+                continue
+
+            content.extend(chunk)
+
+            if len(content) > max_size:
+                raise ValueError(
+                    "The file is too large. Maximum size is 5 MB."
+                )
+
+        response.close()
+
+        is_pdf = (
+            "application/pdf" in content_type
+            or current_url.lower().split("?")[0].endswith(".pdf")
+        )
+
+        if is_pdf:
+
+            reader = PdfReader(BytesIO(bytes(content)))
+
+            extracted_text = []
+
+            for page in reader.pages:
+                extracted_text.append(
+                    page.extract_text() or ""
+                )
+
+            article_text = "\n".join(extracted_text)
+
+        elif "text/html" in content_type:
+
+            soup = BeautifulSoup(
+                bytes(content),
+                "html.parser"
+            )
+
+            for element in soup([
+                "script",
+                "style",
+                "nav",
+                "footer",
+                "header",
+                "aside"
+            ]):
+                element.decompose()
+
+            paragraphs = soup.find_all([
+                "p",
+                "h1",
+                "h2",
+                "h3",
+                "article"
+            ])
+
+            article_text = "\n".join(
+                element.get_text(" ", strip=True)
+                for element in paragraphs
+            )
+
+            if not article_text.strip():
+                article_text = soup.get_text(
+                    " ",
+                    strip=True
+                )
+
+        else:
+            raise ValueError(
+                "This link does not appear to contain an HTML article or PDF."
+            )
+
+        article_text = article_text.strip()
+
+        if len(article_text) < 200:
+            raise ValueError(
+                "Not enough readable text could be extracted."
+            )
+
+        return article_text[:20000]
+
+    raise ValueError("Too many redirects.")
 
 
 # =========================================================
-# 5. TEXT PREPROCESSING
+# 9. YOUTUBE TRANSCRIPT EXTRACTION
 # =========================================================
 
-def clean_text(text):
+def get_youtube_video_id(url):
 
-    text = str(text).lower()
+    parsed = urlparse(url)
 
-    # Remove URLs
-    text = re.sub(
-        r"https?://\S+|www\.\S+",
-        "",
-        text
-    )
+    if parsed.hostname in ("youtu.be", "www.youtu.be"):
+        return parsed.path.strip("/")
 
-    # Remove HTML tags
-    text = re.sub(
-        r"<.*?>",
-        "",
-        text
-    )
+    if parsed.hostname and "youtube.com" in parsed.hostname:
 
-    # Normalize unnecessary spaces
-    text = re.sub(
-        r"\s+",
-        " ",
-        text
-    ).strip()
+        if parsed.path == "/watch":
+            return parse_qs(parsed.query).get("v", [None])[0]
 
-    return text
+        if parsed.path.startswith(("/embed/", "/shorts/")):
+            return parsed.path.split("/")[2]
+
+    return None
+
+
+def extract_youtube_transcript(url):
+
+    video_id = get_youtube_video_id(url)
+
+    if not video_id:
+        raise ValueError("Invalid YouTube link.")
+
+    api = YouTubeTranscriptApi()
+
+    transcript_list = api.list(video_id)
+
+    transcript = None
+
+    try:
+        transcript = transcript_list.find_transcript(
+            ["en"]
+        )
+
+    except Exception:
+        try:
+            transcript = transcript_list.find_transcript(
+                ["ru"]
+            ).translate("en")
+
+        except Exception:
+            raise ValueError(
+                "No suitable English or Russian transcript was found."
+            )
+
+    transcript_data = transcript.fetch()
+
+    text_parts = []
+
+    for item in transcript_data:
+
+        if isinstance(item, dict):
+            text_parts.append(item.get("text", ""))
+        else:
+            text_parts.append(
+                getattr(item, "text", "")
+            )
+
+    result = " ".join(text_parts)
+
+    if len(result.strip()) < 100:
+        raise ValueError(
+            "The transcript is too short to analyze."
+        )
+
+    return result[:20000]
 
 
 # =========================================================
-# 6. LOAD PROJECT COMPONENTS
+# 10. CONTENT EXTRACTION ROUTER
 # =========================================================
 
-try:
+def extract_content(url):
 
-    models = load_models()
-    vectorizer = load_vectorizer()
-    metrics_df = load_metrics()
+    parsed = urlparse(url)
 
-except Exception as error:
+    if parsed.hostname and (
+        "youtube.com" in parsed.hostname
+        or "youtu.be" in parsed.hostname
+    ):
+        return extract_youtube_transcript(url)
 
-    st.error(
-        "The project files could not be loaded."
+    return extract_article_text(url)
+
+
+# =========================================================
+# 11. MODEL PREDICTION
+# =========================================================
+
+def classify_article(article):
+
+    if not models:
+        raise ValueError(
+            "No machine learning models could be loaded."
+        )
+
+    if vectorizer is None:
+        raise ValueError(
+            "The TF-IDF vectorizer could not be loaded."
+        )
+
+    cleaned_text = preprocess_text(article)
+
+    if not cleaned_text:
+        raise ValueError("The article contains no usable text.")
+
+    transformed_text = vectorizer.transform([
+        cleaned_text
+    ])
+
+    predictions = {}
+
+    for model_name, model in models.items():
+
+        prediction = model.predict(
+            transformed_text
+        )[0]
+
+        predictions[model_name] = int(prediction)
+
+    return predictions
+
+
+# =========================================================
+# 12. LANGUAGE SIGNALS
+# =========================================================
+
+def analyze_language_signals(text):
+
+    text_lower = text.lower()
+
+    signals = []
+
+    urgency_words = [
+        "urgent",
+        "breaking",
+        "immediately",
+        "shocking",
+        "must see",
+        "right now",
+        "act now"
+    ]
+
+    emotional_words = [
+        "unbelievable",
+        "disaster",
+        "miracle",
+        "secret",
+        "terrifying",
+        "incredible"
+    ]
+
+    conspiracy_words = [
+        "they don't want you to know",
+        "hidden truth",
+        "mainstream media",
+        "cover up"
+    ]
+
+    if any(word in text_lower for word in urgency_words):
+        signals.append(
+            "Urgent or pressure-based language"
+        )
+
+    if any(word in text_lower for word in emotional_words):
+        signals.append(
+            "Strong emotional wording"
+        )
+
+    if any(word in text_lower for word in conspiracy_words):
+        signals.append(
+            "Conspiracy-related expressions"
+        )
+
+    if text.count("!") >= 5:
+        signals.append(
+            "Frequent exclamation marks"
+        )
+
+    if text.count("?") >= 8:
+        signals.append(
+            "Frequent question marks"
+        )
+
+    if not signals:
+        signals.append(
+            "No obvious language signals were detected."
+        )
+
+    return signals
+
+
+# =========================================================
+# 13. MODEL PERFORMANCE METRICS
+# =========================================================
+
+def show_model_performance():
+
+    metrics_path = MODELS_DIR / "model_metrics.csv"
+
+    if metrics_path.exists():
+
+        try:
+            metrics = pd.read_csv(metrics_path)
+
+            st.dataframe(
+                metrics,
+                use_container_width=True,
+                hide_index=True
+            )
+
+        except Exception as error:
+            st.error(
+                f"Could not read model_metrics.csv: {error}"
+            )
+
+    else:
+
+        st.info(
+            "A model_metrics.csv file has not been added yet. "
+            "Add your evaluation results to display them here."
+        )
+
+
+# =========================================================
+# 14. SIDEBAR NAVIGATION
+# =========================================================
+
+with st.sidebar:
+
+    st.markdown("## 🔎 Shynba")
+
+    st.caption("Is it really true?")
+
+    st.markdown("---")
+
+    page = st.radio(
+        "Navigation",
+        [
+            "Home",
+            "News Analysis",
+            "Model Performance",
+            "About"
+        ]
     )
+
+    st.markdown("---")
 
     st.caption(
-        "Please check the model files and project structure."
+        "Recognize. Analyze. Question."
     )
 
-    st.code(str(error))
-
-    st.stop()
-
 
 # =========================================================
-# 7. SIDEBAR NAVIGATION
-# =========================================================
-
-st.sidebar.markdown(
-    '<p class="brand-accent">NEWS INTELLIGENCE</p>',
-    unsafe_allow_html=True
-)
-
-st.sidebar.title("🔎 Shynba")
-
-st.sidebar.caption(
-    "Is it really true?"
-)
-
-st.sidebar.markdown("---")
-
-page = st.sidebar.radio(
-    "Explore",
-    [
-        "Home",
-        "News Analysis",
-        "Model Performance",
-        "About"
-    ]
-)
-
-st.sidebar.markdown("---")
-
-st.sidebar.caption(
-    "Erkennen. Analysieren. Hinterfragen."
-)
-
-
-# =========================================================
-# 8. HOME PAGE
+# 15. HOME PAGE
 # =========================================================
 
 if page == "Home":
 
     st.markdown(
-        '<p class="brand-accent">WELCOME TO SHYNBA</p>',
+        '<p class="main-title">Shynba</p>',
         unsafe_allow_html=True
     )
 
-    st.title("Is it really true?")
-
-    st.subheader(
-        "Explore the patterns behind news classifications."
+    st.markdown(
+        '<p class="subtitle">Is it really true?</p>',
+        unsafe_allow_html=True
     )
 
-    st.markdown("""
-    Shynba is an AI-powered news analysis project
-    that explores how machine learning models classify
-    English-language news articles.
+    st.markdown("---")
 
-    By combining natural language processing and
-    machine learning, the project demonstrates how
-    algorithms can identify statistical patterns in text.
-    """)
+    st.markdown(
+        "## Information deserves to be questioned."
+    )
+
+    st.write(
+        """
+        Shynba helps users examine online information by
+        analyzing language patterns and finding external
+        sources related to an article or claim.
+        """
+    )
 
     st.markdown("---")
 
     col1, col2, col3 = st.columns(3)
 
     with col1:
-
-        st.metric(
-            "Machine Learning Models",
-            "3"
+        st.markdown("### 🤖 AI analysis")
+        st.write(
+            "Compare predictions from three machine learning models."
         )
 
     with col2:
-
-        st.metric(
-            "Analysis Method",
-            "NLP"
+        st.markdown("### 🔎 Evidence search")
+        st.write(
+            "Find external sources related to information you want to investigate."
         )
 
     with col3:
-
-        st.metric(
-            "Input Language",
-            "English"
-        )
-
-    st.markdown("---")
-
-    st.subheader("How Shynba works")
-
-    col1, col2, col3 = st.columns(3)
-
-    with col1:
-
-        st.markdown("### 01")
-
-        st.markdown("**Input**")
-
+        st.markdown("### 📄 Multiple formats")
         st.write(
-            "Provide an English-language news article."
-        )
-
-    with col2:
-
-        st.markdown("### 02")
-
-        st.markdown("**Analysis**")
-
-        st.write(
-            "Three machine learning models analyze "
-            "the text using TF-IDF features."
-        )
-
-    with col3:
-
-        st.markdown("### 03")
-
-        st.markdown("**Comparison**")
-
-        st.write(
-            "Compare predictions and examine "
-            "where the models agree or disagree."
+            "Analyze text, website articles, PDFs and YouTube transcripts."
         )
 
     st.markdown("---")
 
     st.info(
-        "Shynba identifies patterns learned from a dataset. "
-        "It does not independently establish whether a news "
-        "article is true or false."
+        "AI predictions are not proof of truth or falsehood. "
+        "Always examine the original sources and evidence."
     )
+
+    if st.button("Start analyzing", use_container_width=True):
+        st.session_state.navigate_to_analysis = True
+        st.rerun()
 
 
 # =========================================================
-# 9. NEWS ANALYSIS PAGE
+# 16. NEWS ANALYSIS PAGE
 # =========================================================
 
 elif page == "News Analysis":
 
-    st.markdown(
-        '<p class="brand-accent">TEXT CLASSIFICATION</p>',
-        unsafe_allow_html=True
-    )
-
     st.title("News Analysis")
 
     st.write(
-        "Explore how three machine learning models "
-        "classify the same news article."
+        "Submit an article, website link, PDF or YouTube video "
+        "to examine its content."
     )
 
-    article = st.text_area(
-        "Enter your article:",
-        height=250,
-        placeholder="Paste your English-language news article here..."
+    input_method = st.radio(
+        "Choose your input method",
+        [
+            "Paste text",
+            "Website or PDF link",
+            "YouTube video"
+        ],
+        horizontal=True
     )
 
-    if st.button("Compare All Models", use_container_width=True):
+    article = ""
+
+    # -----------------------------------------------------
+    # INPUT: PASTE TEXT
+    # -----------------------------------------------------
+
+    if input_method == "Paste text":
+
+        article = st.text_area(
+            "Paste the article",
+            height=250,
+            placeholder="Paste the article text here..."
+        )
+
+    # -----------------------------------------------------
+    # INPUT: WEBSITE OR PDF
+    # -----------------------------------------------------
+
+    elif input_method == "Website or PDF":
+
+        article_url = st.text_input(
+            "Enter the article or PDF URL",
+            placeholder="https://example.com/article"
+        )
+
+        if st.button(
+            "Extract article",
+            use_container_width=True
+        ):
+
+            if not article_url.strip():
+
+                st.warning("Please enter a URL.")
+
+            else:
+
+                with st.spinner("Extracting article content..."):
+
+                    try:
+
+                        extracted = extract_article_text(
+                            article_url.strip()
+                        )
+
+                        st.session_state.extracted_article = extracted
+
+                        st.success(
+                            "Article content extracted successfully."
+                        )
+
+                    except Exception as error:
+
+                        st.error(
+                            f"Extraction failed: {error}"
+                        )
+
+        article = st.session_state.get(
+            "extracted_article",
+            ""
+        )
+
+        if article:
+
+            with st.expander("Preview extracted content"):
+                st.write(article[:3000])
+
+    # -----------------------------------------------------
+    # INPUT: YOUTUBE
+    # -----------------------------------------------------
+
+    elif input_method == "YouTube video":
+
+        video_url = st.text_input(
+            "Enter a YouTube video URL",
+            placeholder="https://www.youtube.com/watch?v=..."
+        )
+
+        if st.button(
+            "Extract transcript",
+            use_container_width=True
+        ):
+
+            if not video_url.strip():
+
+                st.warning("Please enter a YouTube URL.")
+
+            else:
+
+                with st.spinner("Extracting video transcript..."):
+
+                    try:
+
+                        extracted = extract_youtube_transcript(
+                            video_url.strip()
+                        )
+
+                        st.session_state.extracted_article = extracted
+
+                        st.success(
+                            "Transcript extracted successfully."
+                        )
+
+                    except Exception as error:
+
+                        st.error(
+                            f"Transcript extraction failed: {error}"
+                        )
+
+        article = st.session_state.get(
+            "extracted_article",
+            ""
+        )
+
+        if article:
+
+            with st.expander("Preview extracted transcript"):
+                st.write(article[:3000])
+
+    # -----------------------------------------------------
+    # ANALYZE BUTTON
+    # -----------------------------------------------------
+
+    st.markdown("---")
+
+    if st.button(
+        "Analyze content",
+        use_container_width=True
+    ):
 
         if not article.strip():
 
             st.warning(
-                "Please enter an article before starting the analysis."
+                "Please provide text or extract content first."
             )
 
         else:
 
-            # Clean the article
-            cleaned_article = clean_text(article)
+            try:
 
-            # Convert text into TF-IDF features
-            article_vector = vectorizer.transform(
-                [cleaned_article]
-            )
+                predictions = classify_article(article)
 
-            st.markdown("---")
+                st.session_state.analyzed_article = article
 
-            st.subheader("Classification Results")
+                st.session_state.predictions = predictions
 
-            predictions = {}
-
-            # Run all three models
-            for model_name, model in models.items():
-
-                prediction = model.predict(
-                    article_vector
-                )[0]
-
-                predictions[model_name] = prediction
-
-            # Display results
-            col1, col2, col3 = st.columns(3)
-
-            columns = [col1, col2, col3]
-
-            for column, (model_name, prediction) in zip(
-                columns,
-                predictions.items()
-            ):
-
-                with column:
-
-                    st.markdown(
-                        f"**{model_name}**"
-                    )
-
-                    if prediction == 0:
-
-                        st.error("FAKE")
-
-                    else:
-
-                        st.success("REAL")
-
-            # -------------------------------------------------
-            # AGREEMENT ANALYSIS
-            # -------------------------------------------------
-
-            st.markdown("---")
-
-            st.subheader("Model Agreement")
-
-            fake_count = sum(
-                prediction == 0
-                for prediction in predictions.values()
-            )
-
-            real_count = sum(
-                prediction == 1
-                for prediction in predictions.values()
-            )
-
-            if fake_count == 3:
-
-                st.warning(
-                    "All three models classified the article "
-                    "as FAKE."
-                )
-
-            elif real_count == 3:
+                st.session_state.analysis_text = article
 
                 st.success(
-                    "All three models classified the article "
-                    "as REAL."
+                    "Analysis completed."
                 )
 
-            else:
+            except Exception as error:
 
-                st.info(
-                    "The models disagree about this article."
+                st.error(
+                    f"Analysis failed: {error}"
                 )
 
-            col1, col2 = st.columns(2)
+    # -----------------------------------------------------
+    # DISPLAY RESULTS
+    # -----------------------------------------------------
 
-            with col1:
+    predictions = st.session_state.predictions
 
-                st.metric(
-                    "FAKE predictions",
-                    f"{fake_count}/3"
-                )
+    if predictions:
 
-            with col2:
+        st.markdown("---")
 
-                st.metric(
-                    "REAL predictions",
-                    f"{real_count}/3"
-                )
+        st.subheader("Your result")
 
-            st.caption(
-                "Agreement means that the models produced "
-                "the same classification. It does not mean "
-                "that the classification is factually correct."
+        fake_count = sum(
+            1 for prediction in predictions.values()
+            if prediction == 0
+        )
+
+        real_count = sum(
+            1 for prediction in predictions.values()
+            if prediction == 1
+        )
+
+        if fake_count == len(predictions):
+
+            st.warning("FAKE — model prediction")
+
+            st.write(
+                "All available AI models identified patterns "
+                "commonly associated with fake news."
             )
 
-            # -------------------------------------------------
-            # UNDERSTANDING THE PREDICTION
-            # -------------------------------------------------
+        elif real_count == len(predictions):
 
-            st.markdown("---")
+            st.success("REAL — model prediction")
 
-            st.subheader(
-                "Understanding the Prediction"
+            st.write(
+                "All available AI models identified patterns "
+                "commonly associated with real news."
             )
 
-            st.write("""
-            Why did the AI classify this article as fake or real?
+        else:
 
-            The models were trained on a dataset containing
-            articles labeled as fake or real. During training,
-            they learned statistical patterns in the text that
-            were associated with those labels.
-            """)
+            st.warning("Mixed model predictions")
 
-            with st.expander(
-                "1. The model learns language patterns"
-            ):
-
-                st.write("""
-                The models analyze numerical representations
-                of words and word combinations.
-
-                They learn which patterns appeared more often
-                in each category in the training dataset.
-
-                These patterns can influence the final prediction,
-                but they are not proof that a statement is true
-                or false.
-                """)
-
-            with st.expander(
-                "2. A prediction is not fact verification"
-            ):
-
-                st.write("""
-                Shynba does not independently check:
-
-                - Whether the author is trustworthy.
-                - Whether the information is supported by evidence.
-                - Whether the cited sources actually exist.
-                - Whether the article is up to date.
-                - Whether statements are taken out of context.
-
-                Therefore, a classification cannot replace
-                independent fact-checking.
-                """)
-
-            with st.expander(
-                "3. Why can the model make mistakes?"
-            ):
-
-                st.write("""
-                Machine learning models can make incorrect
-                predictions for several reasons:
-
-                - The training dataset may contain labeling errors.
-                - The training data may not represent all news sources.
-                - The model may learn misleading text patterns.
-                - A genuine article may use language associated
-                  with fake-news examples.
-                - A misleading article may resemble real-news
-                  examples used during training.
-
-                All three models can also share limitations
-                because they were trained using the same dataset.
-                """)
-
-            with st.expander(
-                "4. How should you verify an article?"
-            ):
-
-                st.write("""
-                Before trusting an article, consider these steps:
-
-                1. Find the original publisher.
-                2. Check whether other independent sources
-                   report the same information.
-                3. Look for evidence, dates, and original sources.
-                4. Check whether quotes or images are presented
-                   in their original context.
-                5. Distinguish facts from opinions and advertising.
-                """)
-
-            st.info(
-                "Important: Shynba is a machine learning "
-                "classification tool, not an independent "
-                "fact-checking service. Its predictions should "
-                "be treated as indicators, not conclusions."
+            st.write(
+                "The AI models disagree. Further investigation "
+                "is recommended."
             )
 
+        st.caption(
+            "These predictions are not proof. Check the article's "
+            "claims against reliable sources before drawing conclusions."
+        )
 
-# =========================================================
-# 10. MODEL PERFORMANCE PAGE
-# =========================================================
+        # -------------------------------------------------
+        # INDIVIDUAL MODEL PREDICTIONS
+        # -------------------------------------------------
 
-elif page == "Model Performance":
+        st.markdown("#### Individual AI predictions")
 
-    st.markdown(
-        '<p class="brand-accent">MODEL EVALUATION</p>',
-        unsafe_allow_html=True
-    )
+        columns = st.columns(len(predictions))
 
-    st.title("Model Performance")
+        for column, (model_name, prediction) in zip(
+            columns,
+            predictions.items()
+        ):
+
+            with column:
+
+                st.markdown(f"**{model_name}**")
+
+                if prediction == 0:
+                    st.error("FAKE")
+                else:
+                    st.success("REAL")
+
+        # -------------------------------------------------
+        # LANGUAGE SIGNALS
+        # -------------------------------------------------
+
+        st.markdown("---")
+
+        st.subheader("What caught Shynba's attention?")
+
+        signals = analyze_language_signals(
+            st.session_state.analysis_text
+        )
+
+        for signal in signals:
+            st.write(f"• {signal}")
+
+        st.caption(
+            "These are language observations, not proof that an article is false."
+        )
+
+        # -------------------------------------------------
+        # NEXT STEPS
+        # -------------------------------------------------
+
+        st.markdown("---")
+
+        st.subheader("What should you do next?")
+
+        st.write(
+            """
+            - Look for the original source.
+            - Compare the claim with independent reporting.
+            - Check the publication date and author.
+            - Look for supporting evidence.
+            - Be cautious when a claim creates strong emotional reactions.
+            """
+        )
+
+    # =====================================================
+    # 17. EXPLORE THE EVIDENCE
+    # =====================================================
+
+    st.markdown("---")
+
+    st.subheader("Explore the Evidence")
 
     st.write(
-        "Compare the performance of the three trained "
-        "machine learning models."
+        "Find external sources related to an article "
+        "or a specific claim."
     )
 
-    if metrics_df is None or metrics_df.empty:
+    evidence_input_type = st.radio(
+        "What would you like to investigate?",
+        [
+            "A specific claim",
+            "The analyzed article"
+        ],
+        horizontal=True,
+        key="evidence_input_type"
+    )
 
-        st.warning(
-            "Model metrics were not found. "
-            "Please run src/evaluate.py first."
+    search_query = ""
+
+    if evidence_input_type == "A specific claim":
+
+        search_query = st.text_area(
+            "Enter a claim to investigate",
+            placeholder=(
+                "Example: Plastic pollution affects marine ecosystems."
+            ),
+            key="claim_search_input"
         )
 
     else:
 
-        required_columns = [
-            "Model",
-            "Accuracy",
-            "Precision",
-            "Recall",
-            "F1-score"
-        ]
+        analyzed_article = st.session_state.analyzed_article
 
-        if not all(
-            column in metrics_df.columns
-            for column in required_columns
-        ):
+        if analyzed_article:
 
-            st.error(
-                "The metrics file does not contain "
-                "all required columns."
+            st.success(
+                "Previously analyzed content is available."
+            )
+
+            st.caption(
+                "Shynba will use the beginning of the extracted "
+                "article as a search query. This is an initial "
+                "search, not a full fact-check."
+            )
+
+            search_query = analyzed_article[:400]
+
+            with st.expander("Preview search text"):
+                st.write(search_query)
+
+        else:
+
+            st.info(
+                "Analyze an article first, or select "
+                "'A specific claim' to search directly."
+            )
+
+    if st.button(
+        "Search for Evidence",
+        use_container_width=True,
+        key="evidence_search_button"
+    ):
+
+        if not search_query.strip():
+
+            st.warning(
+                "Please provide content to investigate."
             )
 
         else:
 
-            # Find the model with the highest F1-score
-            best_model = metrics_df.loc[
-                metrics_df["F1-score"].idxmax()
-            ]
+            with st.spinner(
+                "Searching for relevant sources..."
+            ):
 
-            st.markdown("---")
+                try:
 
-            st.subheader("Best Performing Model")
+                    results = search_evidence(
+                        search_query,
+                        max_results=5
+                    )
 
-            st.write(
-                f"**{best_model['Model']}**"
-            )
+                    if results:
 
-            # Display metrics
-            col1, col2, col3, col4 = st.columns(4)
+                        st.success(
+                            f"Found {len(results)} relevant sources."
+                        )
 
-            with col1:
+                        for result in results:
 
-                st.metric(
-                    "Accuracy",
-                    f"{best_model['Accuracy']:.2%}"
-                )
+                            with st.container(border=True):
 
-            with col2:
+                                st.markdown(
+                                    f"**{result.get('title', 'Untitled source')}**"
+                                )
 
-                st.metric(
-                    "Precision",
-                    f"{best_model['Precision']:.2%}"
-                )
+                                st.write(
+                                    result.get(
+                                        "content",
+                                        "No description available."
+                                    )
+                                )
 
-            with col3:
+                                source_url = result.get("url")
 
-                st.metric(
-                    "Recall",
-                    f"{best_model['Recall']:.2%}"
-                )
+                                if source_url:
 
-            with col4:
+                                    st.caption(source_url)
 
-                st.metric(
-                    "F1-score",
-                    f"{best_model['F1-score']:.2%}"
-                )
+                                    st.link_button(
+                                        "Open source",
+                                        source_url
+                                    )
 
-            st.markdown("---")
+                    else:
 
-            st.subheader("Complete Model Comparison")
+                        st.info(
+                            "No relevant sources were found."
+                        )
 
-            st.dataframe(
-                metrics_df,
-                use_container_width=True,
-                hide_index=True
-            )
+                except Exception as error:
 
-            # -------------------------------------------------
-            # INTERACTIVE CHART
-            # -------------------------------------------------
+                    st.error(
+                        f"Evidence search failed: {error}"
+                    )
 
-            st.markdown("---")
-
-            st.subheader("Performance Visualization")
-
-            selected_metric = st.selectbox(
-                "Choose a metric:",
-                [
-                    "Accuracy",
-                    "Precision",
-                    "Recall",
-                    "F1-score"
-                ]
-            )
-
-            chart_data = metrics_df.set_index(
-                "Model"
-            )[[selected_metric]]
-
-            st.bar_chart(
-                chart_data,
-                use_container_width=True
-            )
-
-            st.caption(
-                "Performance metrics describe results on the "
-                "test dataset. They do not guarantee correct "
-                "predictions on new articles."
-            )
+    st.caption(
+        "Search results provide additional sources to examine. "
+        "Their relevance and reliability must be evaluated independently."
+    )
 
 
 # =========================================================
-# 11. ABOUT PAGE
+# 18. MODEL PERFORMANCE PAGE
+# =========================================================
+
+elif page == "Model Performance":
+
+    st.title("Model Performance")
+
+    st.write(
+        """
+        Shynba uses three machine learning models to examine
+        patterns in news text.
+        """
+    )
+
+    st.markdown("---")
+
+    st.subheader("Models used")
+
+    for model_name in MODEL_PATHS:
+
+        if model_name in models:
+            st.success(f"{model_name} — loaded")
+        else:
+            st.error(f"{model_name} — not loaded")
+
+    st.markdown("---")
+
+    st.subheader("Evaluation results")
+
+    show_model_performance()
+
+    st.markdown("---")
+
+    st.info(
+        "Model performance describes how the models performed "
+        "on an evaluation dataset. It does not guarantee that "
+        "their predictions about a new article are correct."
+    )
+
+
+# =========================================================
+# 19. ABOUT PAGE
 # =========================================================
 
 elif page == "About":
 
-    st.markdown(
-        '<p class="brand-accent">ABOUT THE PROJECT</p>',
-        unsafe_allow_html=True
-    )
-
     st.title("About Shynba")
 
-    st.subheader(
-        "Erkennen. Analysieren. Hinterfragen."
+    st.markdown(
+        """
+        ## Is it really true?
+
+        Shynba is a project designed to help people examine
+        online information more carefully.
+
+        Its name is inspired by the Kazakh phrase
+        **«Шын ба?»**, which expresses the question:
+        **“Is it really true?”**
+
+        ### How it works
+
+        **1. Text analysis**
+
+        The application processes the submitted text and
+        transforms it into numerical features using TF-IDF.
+
+        **2. Machine learning**
+
+        Three models analyze the text:
+
+        - Logistic Regression
+        - Naive Bayes
+        - Linear SVM
+
+        **3. Language signals**
+
+        Shynba identifies selected language patterns that
+        may deserve closer attention.
+
+        **4. Evidence search**
+
+        The application can search for external sources
+        related to an article or a specific claim.
+
+        ### Important limitations
+
+        Shynba does not independently establish whether
+        information is true or false.
+
+        Machine learning models recognize patterns learned
+        from their training data. Language signals are only
+        indicators, and search results require independent
+        evaluation.
+
+        Always check original sources and supporting evidence.
+        """
     )
 
-    st.write("""
-    Shynba is a machine learning project focused on
-    English-language news classification.
-
-    It demonstrates how natural language processing
-    can be applied to text analysis and how different
-    machine learning algorithms can produce different
-    predictions.
-    """)
-
-    st.markdown("---")
-
-    st.subheader("Technologies")
-
-    st.markdown("""
-    - Python
-    - Pandas
-    - NumPy
-    - Scikit-learn
-    - TF-IDF Vectorization
-    - Streamlit
-    - Matplotlib
-    - Seaborn
-    """)
-
-    st.markdown("---")
-
-    st.subheader("Machine Learning Models")
-
-    st.markdown("""
-    **Logistic Regression**
-
-    A classification algorithm that estimates the
-    relationship between text features and categories.
-
-    **Multinomial Naive Bayes**
-
-    A probabilistic algorithm commonly used for
-    text classification.
-
-    **Linear Support Vector Machine**
-
-    An algorithm that separates categories by finding
-    a decision boundary in the feature space.
-    """)
-
-    st.markdown("---")
-
-    st.subheader("Project Limitations")
-
-    st.write("""
-    The system learns from a specific labeled dataset.
-    Its predictions may be affected by dataset bias,
-    labeling errors, and patterns that do not generalize
-    to new sources.
-
-    Shynba does not independently verify claims,
-    investigate sources, or establish factual accuracy.
-    """)
-
-    st.markdown("---")
-
-    st.subheader("Project Philosophy")
-
-    st.write("""
-    Technology can support critical thinking, but it
-    should not replace it.
-
-    Shynba encourages users to examine information,
-    question automated classifications, and verify
-    claims through independent sources.
-    """)
-
 
 # =========================================================
-# 12. FOOTER
+# 20. MODEL FILE WARNINGS
 # =========================================================
 
-st.markdown("---")
+if model_errors:
 
-st.markdown(
-    """
-    <div class="shynba-footer">
-        <strong>SHYNBA</strong><br>
-        Is it really true?
-    </div>
-    """,
-    unsafe_allow_html=True
-)
+    with st.sidebar:
+
+        with st.expander("Model loading information"):
+
+            for error in model_errors:
+                st.warning(error)
