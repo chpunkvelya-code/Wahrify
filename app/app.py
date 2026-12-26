@@ -10,14 +10,14 @@ import sys
 
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, urljoin
 from bs4 import BeautifulSoup
 from pypdf import PdfReader
 from youtube_transcript_api import YouTubeTranscriptApi
 
 
 # =========================================================
-# 1. PROJECT PATHS AND IMPORTS
+# 1. PROJECT CONFIGURATION
 # =========================================================
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -30,11 +30,7 @@ from src.evidence_search import search_evidence
 
 MODELS_DIR = PROJECT_ROOT / "models"
 
-
-# IMPORTANT:
-# Change these filenames if your files in the models folder
-# have different names.
-
+# Check these filenames against your models folder.
 MODEL_PATHS = {
     "Logistic Regression": MODELS_DIR / "logistic_regression.pkl",
     "Naive Bayes": MODELS_DIR / "naive_bayes.pkl",
@@ -57,7 +53,7 @@ st.set_page_config(
 
 
 # =========================================================
-# 3. CUSTOM DESIGN
+# 3. DESIGN
 # =========================================================
 
 st.markdown("""
@@ -89,25 +85,6 @@ h1, h2, h3 {
     margin-top: 4px;
 }
 
-.section-title {
-    font-size: 25px;
-    font-weight: 700;
-    color: #29335C;
-}
-
-.result-card {
-    padding: 22px;
-    border-radius: 14px;
-    background-color: white;
-    border: 1px solid #E5E7F0;
-    margin-bottom: 15px;
-}
-
-.small-text {
-    color: #737B96;
-    font-size: 14px;
-}
-
 div.stButton > button {
     border-radius: 9px;
     border: none;
@@ -122,10 +99,6 @@ div.stButton > button:hover {
     color: white;
 }
 
-a {
-    color: #4856A6 !important;
-}
-
 </style>
 """, unsafe_allow_html=True)
 
@@ -134,18 +107,21 @@ a {
 # 4. SESSION STATE
 # =========================================================
 
-if "analyzed_article" not in st.session_state:
-    st.session_state.analyzed_article = ""
+DEFAULT_STATE = {
+    "analyzed_article": "",
+    "predictions": None,
+    "analysis_text": "",
+    "extracted_article": "",
+    "extracted_video_transcript": "",
+}
 
-if "predictions" not in st.session_state:
-    st.session_state.predictions = None
-
-if "analysis_text" not in st.session_state:
-    st.session_state.analysis_text = ""
+for key, value in DEFAULT_STATE.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
 
 
 # =========================================================
-# 5. LOAD MACHINE LEARNING MODELS
+# 5. LOAD MODELS
 # =========================================================
 
 @st.cache_resource
@@ -154,38 +130,42 @@ def load_models():
     loaded_models = {}
     errors = []
 
-    for model_name, model_path in MODEL_PATHS.items():
+    for name, path in MODEL_PATHS.items():
 
-        if not model_path.exists():
+        if not path.exists():
             errors.append(
-                f"{model_name}: file not found ({model_path.name})"
+                f"{name}: missing file {path.name}"
             )
             continue
 
         try:
-            loaded_models[model_name] = joblib.load(model_path)
+            loaded_models[name] = joblib.load(path)
 
         except Exception as error:
             errors.append(
-                f"{model_name}: {error}"
+                f"{name}: {error}"
             )
 
-    vectorizer = None
+    loaded_vectorizer = None
 
     if VECTORIZER_PATH.exists():
+
         try:
-            vectorizer = joblib.load(VECTORIZER_PATH)
+            loaded_vectorizer = joblib.load(
+                VECTORIZER_PATH
+            )
 
         except Exception as error:
             errors.append(
                 f"Vectorizer: {error}"
             )
+
     else:
         errors.append(
-            f"Vectorizer file not found ({VECTORIZER_PATH.name})"
+            f"Missing vectorizer: {VECTORIZER_PATH.name}"
         )
 
-    return loaded_models, vectorizer, errors
+    return loaded_models, loaded_vectorizer, errors
 
 
 models, vectorizer, model_errors = load_models()
@@ -197,17 +177,31 @@ models, vectorizer, model_errors = load_models()
 
 def preprocess_text(text):
 
-    text = str(text)
+    text = str(text).lower()
 
-    text = text.lower()
+    text = re.sub(
+        r"http\S+|www\S+",
+        " ",
+        text
+    )
 
-    text = re.sub(r"http\S+|www\S+", " ", text)
+    text = re.sub(
+        r"<.*?>",
+        " ",
+        text
+    )
 
-    text = re.sub(r"<.*?>", " ", text)
+    text = re.sub(
+        r"[^a-zA-Z\s]",
+        " ",
+        text
+    )
 
-    text = re.sub(r"[^a-zA-Z\s]", " ", text)
-
-    text = re.sub(r"\s+", " ", text)
+    text = re.sub(
+        r"\s+",
+        " ",
+        text
+    )
 
     return text.strip()
 
@@ -230,7 +224,7 @@ def validate_public_url(url):
 
         hostname = parsed.hostname.lower()
 
-        if hostname in ("localhost",):
+        if hostname == "localhost":
             return False
 
         addresses = socket.getaddrinfo(
@@ -241,7 +235,9 @@ def validate_public_url(url):
 
         for address in addresses:
 
-            ip = ipaddress.ip_address(address[4][0])
+            ip = ipaddress.ip_address(
+                address[4][0]
+            )
 
             if (
                 ip.is_private
@@ -260,7 +256,7 @@ def validate_public_url(url):
 
 
 # =========================================================
-# 8. EXTRACT TEXT FROM HTML AND PDF
+# 8. EXTRACT WEBSITE AND PDF CONTENT
 # =========================================================
 
 def extract_article_text(url):
@@ -271,10 +267,9 @@ def extract_article_text(url):
         "User-Agent": "Mozilla/5.0 Shynba/1.0"
     }
 
-    max_redirects = 4
     max_size = 5 * 1024 * 1024
 
-    for _ in range(max_redirects + 1):
+    for _ in range(5):
 
         if not validate_public_url(current_url):
             raise ValueError(
@@ -293,38 +288,44 @@ def extract_article_text(url):
 
             location = response.headers.get("Location")
 
+            response.close()
+
             if not location:
                 raise ValueError("Invalid redirect.")
 
-            current_url = requests.compat.urljoin(
+            current_url = urljoin(
                 current_url,
                 location
             )
 
-            response.close()
             continue
 
         if response.status_code != 200:
+
+            response.close()
+
             raise ValueError(
                 f"Website returned status code {response.status_code}."
             )
 
         content_type = response.headers.get(
-            "Content-Type", ""
+            "Content-Type",
+            ""
         ).lower()
 
         content = bytearray()
 
         for chunk in response.iter_content(8192):
 
-            if not chunk:
-                continue
-
-            content.extend(chunk)
+            if chunk:
+                content.extend(chunk)
 
             if len(content) > max_size:
+
+                response.close()
+
                 raise ValueError(
-                    "The file is too large. Maximum size is 5 MB."
+                    "The file exceeds the 5 MB limit."
                 )
 
         response.close()
@@ -336,16 +337,14 @@ def extract_article_text(url):
 
         if is_pdf:
 
-            reader = PdfReader(BytesIO(bytes(content)))
+            reader = PdfReader(
+                BytesIO(bytes(content))
+            )
 
-            extracted_text = []
-
-            for page in reader.pages:
-                extracted_text.append(
-                    page.extract_text() or ""
-                )
-
-            article_text = "\n".join(extracted_text)
+            article_text = "\n".join(
+                page.extract_text() or ""
+                for page in reader.pages
+            )
 
         elif "text/html" in content_type:
 
@@ -364,7 +363,7 @@ def extract_article_text(url):
             ]):
                 element.decompose()
 
-            paragraphs = soup.find_all([
+            elements = soup.find_all([
                 "p",
                 "h1",
                 "h2",
@@ -374,7 +373,7 @@ def extract_article_text(url):
 
             article_text = "\n".join(
                 element.get_text(" ", strip=True)
-                for element in paragraphs
+                for element in elements
             )
 
             if not article_text.strip():
@@ -384,6 +383,7 @@ def extract_article_text(url):
                 )
 
         else:
+
             raise ValueError(
                 "This link does not appear to contain an HTML article or PDF."
             )
@@ -401,33 +401,52 @@ def extract_article_text(url):
 
 
 # =========================================================
-# 9. YOUTUBE TRANSCRIPT EXTRACTION
+# 9. YOUTUBE VIDEO ID
 # =========================================================
 
 def get_youtube_video_id(url):
 
     parsed = urlparse(url)
 
-    if parsed.hostname in ("youtu.be", "www.youtu.be"):
+    hostname = (parsed.hostname or "").lower()
+
+    if hostname == "youtu.be":
         return parsed.path.strip("/")
 
-    if parsed.hostname and "youtube.com" in parsed.hostname:
+    if hostname in (
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com"
+    ):
 
         if parsed.path == "/watch":
-            return parse_qs(parsed.query).get("v", [None])[0]
 
-        if parsed.path.startswith(("/embed/", "/shorts/")):
+            return parse_qs(
+                parsed.query
+            ).get("v", [None])[0]
+
+        if parsed.path.startswith((
+            "/embed/",
+            "/shorts/"
+        )):
+
             return parsed.path.split("/")[2]
 
     return None
 
+
+# =========================================================
+# 10. AUTOMATIC YOUTUBE TRANSCRIPT
+# =========================================================
 
 def extract_youtube_transcript(url):
 
     video_id = get_youtube_video_id(url)
 
     if not video_id:
-        raise ValueError("Invalid YouTube link.")
+        raise ValueError(
+            "Invalid YouTube URL."
+        )
 
     api = YouTubeTranscriptApi()
 
@@ -436,17 +455,21 @@ def extract_youtube_transcript(url):
     transcript = None
 
     try:
+
         transcript = transcript_list.find_transcript(
             ["en"]
         )
 
     except Exception:
+
         try:
+
             transcript = transcript_list.find_transcript(
                 ["ru"]
             ).translate("en")
 
         except Exception:
+
             raise ValueError(
                 "No suitable English or Russian transcript was found."
             )
@@ -458,7 +481,10 @@ def extract_youtube_transcript(url):
     for item in transcript_data:
 
         if isinstance(item, dict):
-            text_parts.append(item.get("text", ""))
+            text_parts.append(
+                item.get("text", "")
+            )
+
         else:
             text_parts.append(
                 getattr(item, "text", "")
@@ -468,31 +494,68 @@ def extract_youtube_transcript(url):
 
     if len(result.strip()) < 100:
         raise ValueError(
-            "The transcript is too short to analyze."
+            "The transcript is too short."
         )
 
     return result[:20000]
 
 
 # =========================================================
-# 10. CONTENT EXTRACTION ROUTER
+# 11. SUBTITLE FILE PROCESSING
 # =========================================================
 
-def extract_content(url):
+def clean_subtitle_text(text):
 
-    parsed = urlparse(url)
+    # Remove WebVTT header.
+    text = re.sub(
+        r"^WEBVTT.*",
+        "",
+        text,
+        flags=re.IGNORECASE | re.MULTILINE
+    )
 
-    if parsed.hostname and (
-        "youtube.com" in parsed.hostname
-        or "youtu.be" in parsed.hostname
-    ):
-        return extract_youtube_transcript(url)
+    # Remove subtitle numbering.
+    text = re.sub(
+        r"^\s*\d+\s*$",
+        "",
+        text,
+        flags=re.MULTILINE
+    )
 
-    return extract_article_text(url)
+    # Remove timestamps.
+    text = re.sub(
+        r"\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*"
+        r"\d{2}:\d{2}:\d{2}[,.]\d{3}.*",
+        "",
+        text
+    )
+
+    # Remove subtitle formatting tags.
+    text = re.sub(
+        r"<[^>]+>",
+        "",
+        text
+    )
+
+    # Remove VTT cue settings.
+    text = re.sub(
+        r"^\s*[A-Za-z]+:[^\n]*$",
+        "",
+        text,
+        flags=re.MULTILINE
+    )
+
+    text = re.sub(
+        r"\n+",
+        " ",
+        text
+    )
+
+    return text.strip()
 
 
 # =========================================================
-# 11. MODEL PREDICTION
+# 12. CLASSIFICATION
 # =========================================================
 
 def classify_article(article):
@@ -510,7 +573,9 @@ def classify_article(article):
     cleaned_text = preprocess_text(article)
 
     if not cleaned_text:
-        raise ValueError("The article contains no usable text.")
+        raise ValueError(
+            "The article contains no usable text."
+        )
 
     transformed_text = vectorizer.transform([
         cleaned_text
@@ -530,7 +595,7 @@ def classify_article(article):
 
 
 # =========================================================
-# 12. LANGUAGE SIGNALS
+# 13. LANGUAGE SIGNALS
 # =========================================================
 
 def analyze_language_signals(text):
@@ -599,39 +664,40 @@ def analyze_language_signals(text):
 
 
 # =========================================================
-# 13. MODEL PERFORMANCE METRICS
+# 14. MODEL PERFORMANCE
 # =========================================================
 
 def show_model_performance():
 
     metrics_path = MODELS_DIR / "model_metrics.csv"
 
-    if metrics_path.exists():
-
-        try:
-            metrics = pd.read_csv(metrics_path)
-
-            st.dataframe(
-                metrics,
-                use_container_width=True,
-                hide_index=True
-            )
-
-        except Exception as error:
-            st.error(
-                f"Could not read model_metrics.csv: {error}"
-            )
-
-    else:
+    if not metrics_path.exists():
 
         st.info(
-            "A model_metrics.csv file has not been added yet. "
-            "Add your evaluation results to display them here."
+            "A model_metrics.csv file has not been added yet."
+        )
+
+        return
+
+    try:
+
+        metrics = pd.read_csv(metrics_path)
+
+        st.dataframe(
+            metrics,
+            use_container_width=True,
+            hide_index=True
+        )
+
+    except Exception as error:
+
+        st.error(
+            f"Could not read model metrics: {error}"
         )
 
 
 # =========================================================
-# 14. SIDEBAR NAVIGATION
+# 15. SIDEBAR
 # =========================================================
 
 with st.sidebar:
@@ -660,7 +726,7 @@ with st.sidebar:
 
 
 # =========================================================
-# 15. HOME PAGE
+# 16. HOME PAGE
 # =========================================================
 
 if page == "Home":
@@ -702,7 +768,7 @@ if page == "Home":
     with col2:
         st.markdown("### 🔎 Evidence search")
         st.write(
-            "Find external sources related to information you want to investigate."
+            "Find external sources related to a claim."
         )
 
     with col3:
@@ -715,16 +781,12 @@ if page == "Home":
 
     st.info(
         "AI predictions are not proof of truth or falsehood. "
-        "Always examine the original sources and evidence."
+        "Always examine original sources and evidence."
     )
-
-    if st.button("Start analyzing", use_container_width=True):
-        st.session_state.navigate_to_analysis = True
-        st.rerun()
 
 
 # =========================================================
-# 16. NEWS ANALYSIS PAGE
+# 17. NEWS ANALYSIS
 # =========================================================
 
 elif page == "News Analysis":
@@ -749,7 +811,7 @@ elif page == "News Analysis":
     article = ""
 
     # -----------------------------------------------------
-    # INPUT: PASTE TEXT
+    # PASTE TEXT
     # -----------------------------------------------------
 
     if input_method == "Paste text":
@@ -761,7 +823,7 @@ elif page == "News Analysis":
         )
 
     # -----------------------------------------------------
-    # INPUT: WEBSITE OR PDF
+    # WEBSITE OR PDF
     # -----------------------------------------------------
 
     elif input_method == "Website or PDF":
@@ -778,11 +840,15 @@ elif page == "News Analysis":
 
             if not article_url.strip():
 
-                st.warning("Please enter a URL.")
+                st.warning(
+                    "Please enter a URL."
+                )
 
             else:
 
-                with st.spinner("Extracting article content..."):
+                with st.spinner(
+                    "Extracting article content..."
+                ):
 
                     try:
 
@@ -802,10 +868,7 @@ elif page == "News Analysis":
                             f"Extraction failed: {error}"
                         )
 
-        article = st.session_state.get(
-            "extracted_article",
-            ""
-        )
+        article = st.session_state.extracted_article
 
         if article:
 
@@ -813,7 +876,7 @@ elif page == "News Analysis":
                 st.write(article[:3000])
 
     # -----------------------------------------------------
-    # INPUT: YOUTUBE
+    # YOUTUBE
     # -----------------------------------------------------
 
     elif input_method == "YouTube video":
@@ -830,11 +893,15 @@ elif page == "News Analysis":
 
             if not video_url.strip():
 
-                st.warning("Please enter a YouTube URL.")
+                st.warning(
+                    "Please enter a YouTube URL."
+                )
 
             else:
 
-                with st.spinner("Extracting video transcript..."):
+                with st.spinner(
+                    "Trying to retrieve transcript..."
+                ):
 
                     try:
 
@@ -842,30 +909,67 @@ elif page == "News Analysis":
                             video_url.strip()
                         )
 
-                        st.session_state.extracted_article = extracted
+                        st.session_state.extracted_video_transcript = extracted
 
                         st.success(
                             "Transcript extracted successfully."
                         )
 
-                    except Exception as error:
+                    except Exception:
 
-                        st.error(
-                            f"Transcript extraction failed: {error}"
+                        st.warning(
+                            "Automatic transcript extraction is unavailable. "
+                            "You can provide the transcript manually or upload subtitles."
                         )
 
-        article = st.session_state.get(
-            "extracted_article",
-            ""
+        st.markdown("#### Alternative: provide a transcript")
+
+        uploaded_subtitles = st.file_uploader(
+            "Upload subtitles",
+            type=["srt", "vtt"],
+            key="youtube_subtitles"
         )
+
+        manual_transcript = st.text_area(
+            "Or paste the video transcript here",
+            height=200,
+            placeholder="Paste the transcript..."
+        )
+
+        if uploaded_subtitles is not None:
+
+            try:
+
+                subtitle_text = uploaded_subtitles.read().decode(
+                    "utf-8-sig",
+                    errors="replace"
+                )
+
+                article = clean_subtitle_text(
+                    subtitle_text
+                )
+
+            except Exception as error:
+
+                st.error(
+                    f"Could not read subtitle file: {error}"
+                )
+
+        elif manual_transcript.strip():
+
+            article = manual_transcript.strip()
+
+        else:
+
+            article = st.session_state.extracted_video_transcript
 
         if article:
 
-            with st.expander("Preview extracted transcript"):
+            with st.expander("Preview transcript"):
                 st.write(article[:3000])
 
     # -----------------------------------------------------
-    # ANALYZE BUTTON
+    # ANALYZE
     # -----------------------------------------------------
 
     st.markdown("---")
@@ -878,7 +982,7 @@ elif page == "News Analysis":
         if not article.strip():
 
             st.warning(
-                "Please provide text or extract content first."
+                "Please provide content before analyzing."
             )
 
         else:
@@ -904,7 +1008,7 @@ elif page == "News Analysis":
                 )
 
     # -----------------------------------------------------
-    # DISPLAY RESULTS
+    # RESULTS
     # -----------------------------------------------------
 
     predictions = st.session_state.predictions
@@ -916,18 +1020,20 @@ elif page == "News Analysis":
         st.subheader("Your result")
 
         fake_count = sum(
-            1 for prediction in predictions.values()
-            if prediction == 0
+            prediction == 0
+            for prediction in predictions.values()
         )
 
         real_count = sum(
-            1 for prediction in predictions.values()
-            if prediction == 1
+            prediction == 1
+            for prediction in predictions.values()
         )
 
         if fake_count == len(predictions):
 
-            st.warning("FAKE — model prediction")
+            st.warning(
+                "FAKE — model prediction"
+            )
 
             st.write(
                 "All available AI models identified patterns "
@@ -936,7 +1042,9 @@ elif page == "News Analysis":
 
         elif real_count == len(predictions):
 
-            st.success("REAL — model prediction")
+            st.success(
+                "REAL — model prediction"
+            )
 
             st.write(
                 "All available AI models identified patterns "
@@ -945,11 +1053,12 @@ elif page == "News Analysis":
 
         else:
 
-            st.warning("Mixed model predictions")
+            st.warning(
+                "Mixed model predictions"
+            )
 
             st.write(
-                "The AI models disagree. Further investigation "
-                "is recommended."
+                "The AI models disagree. Further investigation is recommended."
             )
 
         st.caption(
@@ -957,9 +1066,7 @@ elif page == "News Analysis":
             "claims against reliable sources before drawing conclusions."
         )
 
-        # -------------------------------------------------
-        # INDIVIDUAL MODEL PREDICTIONS
-        # -------------------------------------------------
+        # Individual predictions
 
         st.markdown("#### Individual AI predictions")
 
@@ -979,13 +1086,13 @@ elif page == "News Analysis":
                 else:
                     st.success("REAL")
 
-        # -------------------------------------------------
-        # LANGUAGE SIGNALS
-        # -------------------------------------------------
+        # Language signals
 
         st.markdown("---")
 
-        st.subheader("What caught Shynba's attention?")
+        st.subheader(
+            "What caught Shynba's attention?"
+        )
 
         signals = analyze_language_signals(
             st.session_state.analysis_text
@@ -998,13 +1105,13 @@ elif page == "News Analysis":
             "These are language observations, not proof that an article is false."
         )
 
-        # -------------------------------------------------
-        # NEXT STEPS
-        # -------------------------------------------------
+        # Next steps
 
         st.markdown("---")
 
-        st.subheader("What should you do next?")
+        st.subheader(
+            "What should you do next?"
+        )
 
         st.write(
             """
@@ -1017,7 +1124,7 @@ elif page == "News Analysis":
         )
 
     # =====================================================
-    # 17. EXPLORE THE EVIDENCE
+    # 18. EXPLORE THE EVIDENCE
     # =====================================================
 
     st.markdown("---")
@@ -1062,9 +1169,8 @@ elif page == "News Analysis":
             )
 
             st.caption(
-                "Shynba will use the beginning of the extracted "
-                "article as a search query. This is an initial "
-                "search, not a full fact-check."
+                "The beginning of the article will be used as a search query. "
+                "This is an initial search, not a full fact-check."
             )
 
             search_query = analyzed_article[:400]
@@ -1155,7 +1261,7 @@ elif page == "News Analysis":
 
 
 # =========================================================
-# 18. MODEL PERFORMANCE PAGE
+# 19. MODEL PERFORMANCE PAGE
 # =========================================================
 
 elif page == "Model Performance":
@@ -1163,10 +1269,8 @@ elif page == "Model Performance":
     st.title("Model Performance")
 
     st.write(
-        """
-        Shynba uses three machine learning models to examine
-        patterns in news text.
-        """
+        "Shynba uses three machine learning models "
+        "to examine patterns in news text."
     )
 
     st.markdown("---")
@@ -1176,9 +1280,13 @@ elif page == "Model Performance":
     for model_name in MODEL_PATHS:
 
         if model_name in models:
-            st.success(f"{model_name} — loaded")
+            st.success(
+                f"{model_name} — loaded"
+            )
         else:
-            st.error(f"{model_name} — not loaded")
+            st.error(
+                f"{model_name} — not loaded"
+            )
 
     st.markdown("---")
 
@@ -1189,14 +1297,14 @@ elif page == "Model Performance":
     st.markdown("---")
 
     st.info(
-        "Model performance describes how the models performed "
-        "on an evaluation dataset. It does not guarantee that "
-        "their predictions about a new article are correct."
+        "Model performance describes how models performed "
+        "on an evaluation dataset. It does not guarantee "
+        "that their predictions about a new article are correct."
     )
 
 
 # =========================================================
-# 19. ABOUT PAGE
+# 20. ABOUT PAGE
 # =========================================================
 
 elif page == "About":
@@ -1212,13 +1320,13 @@ elif page == "About":
 
         Its name is inspired by the Kazakh phrase
         **«Шын ба?»**, which expresses the question:
-        **“Is it really true?”**
+        **"Is it really true?"**
 
         ### How it works
 
         **1. Text analysis**
 
-        The application processes the submitted text and
+        The application processes submitted text and
         transforms it into numerical features using TF-IDF.
 
         **2. Machine learning**
@@ -1231,8 +1339,8 @@ elif page == "About":
 
         **3. Language signals**
 
-        Shynba identifies selected language patterns that
-        may deserve closer attention.
+        Shynba identifies selected language patterns
+        that may deserve closer attention.
 
         **4. Evidence search**
 
@@ -1255,7 +1363,7 @@ elif page == "About":
 
 
 # =========================================================
-# 20. MODEL FILE WARNINGS
+# 21. MODEL LOADING INFORMATION
 # =========================================================
 
 if model_errors:
