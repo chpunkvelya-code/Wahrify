@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Wahrify datasets
+data/raw/
+data/processed/*.csv
+data/processed/*.npz
+.venv/
