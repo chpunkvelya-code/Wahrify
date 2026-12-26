@@ -101,7 +101,7 @@ print("\nMODEL METRICS SAVED SUCCESSFULLY!")
 print("Location:", metrics_path)
 
 print("\n" + "=" * 60)
-print("WAHRIFY - MODEL COMPARISON")
+print("Shynba - MODEL COMPARISON")
 print("=" * 60)
 
 print(
@@ -149,7 +149,7 @@ sns.barplot(
     hue="Metric"
 )
 
-plt.title("Wahrify - Machine Learning Model Comparison")
+plt.title("Shynba - Machine Learning Model Comparison")
 plt.xlabel("Machine Learning Model")
 plt.ylabel("Performance Score")
 plt.ylim(0, 1.05)
@@ -192,7 +192,7 @@ sns.heatmap(
     yticklabels=["Fake", "Real"]
 )
 
-plt.title(f"Wahrify - Confusion Matrix ({best_model_name})")
+plt.title(f"Shynba - Confusion Matrix ({best_model_name})")
 plt.xlabel("Predicted Label")
 plt.ylabel("Actual Label")
 

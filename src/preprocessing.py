@@ -41,7 +41,7 @@ if not required_columns.issubset(news_data.columns):
     raise ValueError("Required columns are missing!")
 
 # 5. Display basic information
-print("WAHRIFY - NLP PREPROCESSING")
+print("Shynba - NLP PREPROCESSING")
 
 print("\nDataset shape:")
 print(news_data.shape)

@@ -222,7 +222,7 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Wahrify datasets
+# Shynba datasets
 data/raw/
 data/processed/*.csv
 data/processed/*.npz

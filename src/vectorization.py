@@ -8,7 +8,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.model_selection import train_test_split
 
 
-print("WAHRIFY - TF-IDF VECTORIZATION")
+print("Shynba - TF-IDF VECTORIZATION")
 
 
 # 1. Load normalized dataset
@@ -140,7 +140,7 @@ print("Location:", vectorizer_path)
 
 # 9. Final confirmation
 
-print("\nWAHRIFY VECTORIZATION COMPLETED!")
+print("\nShynba VECTORIZATION COMPLETED!")
 
 
 

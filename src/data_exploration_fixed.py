@@ -2,7 +2,7 @@
 import pandas as pd
 from pathlib import Path
 
-print("WAHRIFY - DATA EXPLORATION")
+print("Shynba - DATA EXPLORATION")
 
 # 1. Define dataset paths
 
@@ -236,6 +236,6 @@ print(cleaned_data["label"].value_counts(normalize=True) * 100)
 
 # Final message
 
-print("\nWAHRIFY: DATA EXPLORATION COMPLETED!")
+print("\nShynba: DATA EXPLORATION COMPLETED!")
 
 

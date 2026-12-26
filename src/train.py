@@ -26,7 +26,7 @@ X_test = load_npz(DATA_DIR / "X_test_tfidf.npz")
 y_train = pd.read_csv(DATA_DIR / "y_train.csv")["label"]
 y_test = pd.read_csv(DATA_DIR / "y_test.csv")["label"]
 
-print("WAHRIFY - MODEL TRAINING")
+print("Shynba - MODEL TRAINING")
 print("Training data:", X_train.shape)
 print("Testing data:", X_test.shape)
 

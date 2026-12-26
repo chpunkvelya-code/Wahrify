@@ -11,24 +11,41 @@ from pathlib import Path
 # =========================================================
 
 st.set_page_config(
-    page_title="Wahrify | AI News Analysis",
+    page_title="Shynba | Is it really true?",
     page_icon="🔎",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
+
+
+# =========================================================
+# 2. CUSTOM DESIGN
+# =========================================================
 
 st.markdown("""
 <style>
 
-
-/* Main background */
+/* Main application */
 .stApp {
     background-color: #FFFDF8;
     color: #432A25;
 }
 
+/* Main content layout */
+.block-container {
+    max-width: 1200px;
+    padding-top: 2.5rem;
+    padding-bottom: 3rem;
+}
+
 /* Headings */
 h1, h2, h3 {
     color: #432A25 !important;
+    font-weight: 700 !important;
+}
+
+h1 {
+    letter-spacing: -1px;
 }
 
 /* Regular text */
@@ -36,33 +53,87 @@ p, label, span {
     color: #432A25;
 }
 
+/* Sidebar */
+section[data-testid="stSidebar"] {
+    background-color: #F1E8DF;
+}
+
+section[data-testid="stSidebar"] h1,
+section[data-testid="stSidebar"] h2,
+section[data-testid="stSidebar"] p {
+    color: #432A25 !important;
+}
+
 /* Buttons */
 .stButton > button {
     background-color: #8B302D;
-    color: white;
+    color: white !important;
     border: none;
-    border-radius: 8px;
+    border-radius: 9px;
     font-weight: 600;
+    padding: 0.55rem 1.2rem;
+    transition: background-color 0.2s ease;
 }
 
-/* Button hover */
 .stButton > button:hover {
     background-color: #6F2422;
-    color: white;
+    color: white !important;
     border: none;
 }
 
-/* Text input areas */
+/* Text area */
 .stTextArea textarea {
     background-color: #FFFFFF;
     color: #432A25;
     border: 1px solid #D8C5B5;
-    border-radius: 8px;
+    border-radius: 9px;
 }
 
-/* Sidebar */
-section[data-testid="stSidebar"] {
+.stTextArea textarea:focus {
+    border-color: #8B302D;
+    box-shadow: 0 0 0 1px #8B302D;
+}
+
+/* Metric cards */
+[data-testid="stMetric"] {
     background-color: #F1E8DF;
+    border: 1px solid #D8C5B5;
+    border-radius: 12px;
+    padding: 18px;
+}
+
+/* Expanders */
+[data-testid="stExpander"] {
+    background-color: #FFFDF8;
+    border: 1px solid #D8C5B5;
+    border-radius: 10px;
+}
+
+/* Dataframes */
+[data-testid="stDataFrame"] {
+    border: 1px solid #D8C5B5;
+    border-radius: 10px;
+}
+
+/* Horizontal dividers */
+hr {
+    border-color: #D8C5B5;
+}
+
+/* Footer */
+.shynba-footer {
+    text-align: center;
+    color: #80665B;
+    font-size: 0.85rem;
+    padding: 1.5rem 0;
+}
+
+/* Brand accent */
+.brand-accent {
+    color: #8B302D;
+    font-weight: 700;
+    letter-spacing: 2px;
+    font-size: 0.8rem;
 }
 
 </style>
@@ -148,7 +219,7 @@ def clean_text(text):
         text
     )
 
-    # Remove unnecessary spaces
+    # Normalize unnecessary spaces
     text = re.sub(
         r"\s+",
         " ",
@@ -174,6 +245,10 @@ except Exception as error:
         "The project files could not be loaded."
     )
 
+    st.caption(
+        "Please check the model files and project structure."
+    )
+
     st.code(str(error))
 
     st.stop()
@@ -183,16 +258,21 @@ except Exception as error:
 # 7. SIDEBAR NAVIGATION
 # =========================================================
 
-st.sidebar.title("🔎 Wahrify")
+st.sidebar.markdown(
+    '<p class="brand-accent">NEWS INTELLIGENCE</p>',
+    unsafe_allow_html=True
+)
+
+st.sidebar.title("🔎 Shynba")
 
 st.sidebar.caption(
-    "AI-powered News Analysis"
+    "Is it really true?"
 )
 
 st.sidebar.markdown("---")
 
 page = st.sidebar.radio(
-    "Navigation",
+    "Explore",
     [
         "Home",
         "News Analysis",
@@ -214,20 +294,25 @@ st.sidebar.caption(
 
 if page == "Home":
 
-    st.title("Welcome to Wahrify")
+    st.markdown(
+        '<p class="brand-accent">WELCOME TO SHYNBA</p>',
+        unsafe_allow_html=True
+    )
+
+    st.title("Is it really true?")
 
     st.subheader(
-        "Understand the patterns behind news classifications."
+        "Explore the patterns behind news classifications."
     )
 
     st.markdown("""
-    Wahrify is an AI-powered news analysis project
+    Shynba is an AI-powered news analysis project
     that explores how machine learning models classify
     English-language news articles.
 
-    Its purpose is to demonstrate how natural language
-    processing and machine learning can help analyze
-    written information.
+    By combining natural language processing and
+    machine learning, the project demonstrates how
+    algorithms can identify statistical patterns in text.
     """)
 
     st.markdown("---")
@@ -235,27 +320,68 @@ if page == "Home":
     col1, col2, col3 = st.columns(3)
 
     with col1:
+
         st.metric(
             "Machine Learning Models",
             "3"
         )
 
     with col2:
+
         st.metric(
-            "Analysis Type",
+            "Analysis Method",
             "NLP"
         )
 
     with col3:
+
         st.metric(
-            "Dataset",
-            "News Articles"
+            "Input Language",
+            "English"
+        )
+
+    st.markdown("---")
+
+    st.subheader("How Shynba works")
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+
+        st.markdown("### 01")
+
+        st.markdown("**Input**")
+
+        st.write(
+            "Provide an English-language news article."
+        )
+
+    with col2:
+
+        st.markdown("### 02")
+
+        st.markdown("**Analysis**")
+
+        st.write(
+            "Three machine learning models analyze "
+            "the text using TF-IDF features."
+        )
+
+    with col3:
+
+        st.markdown("### 03")
+
+        st.markdown("**Comparison**")
+
+        st.write(
+            "Compare predictions and examine "
+            "where the models agree or disagree."
         )
 
     st.markdown("---")
 
     st.info(
-        "Wahrify identifies patterns learned from a dataset. "
+        "Shynba identifies patterns learned from a dataset. "
         "It does not independently establish whether a news "
         "article is true or false."
     )
@@ -267,21 +393,25 @@ if page == "Home":
 
 elif page == "News Analysis":
 
+    st.markdown(
+        '<p class="brand-accent">TEXT CLASSIFICATION</p>',
+        unsafe_allow_html=True
+    )
+
     st.title("News Analysis")
 
     st.write(
-        "Paste an English-language news article below "
-        "to compare the predictions of three machine "
-        "learning models."
+        "Explore how three machine learning models "
+        "classify the same news article."
     )
 
     article = st.text_area(
         "Enter your article:",
         height=250,
-        placeholder="Paste your news article here..."
+        placeholder="Paste your English-language news article here..."
     )
 
-    if st.button("Compare All Models"):
+    if st.button("Compare All Models", use_container_width=True):
 
         if not article.strip():
 
@@ -376,13 +506,21 @@ elif page == "News Analysis":
                     "The models disagree about this article."
                 )
 
-            st.write(
-                f"FAKE predictions: {fake_count}/3"
-            )
+            col1, col2 = st.columns(2)
 
-            st.write(
-                f"REAL predictions: {real_count}/3"
-            )
+            with col1:
+
+                st.metric(
+                    "FAKE predictions",
+                    f"{fake_count}/3"
+                )
+
+            with col2:
+
+                st.metric(
+                    "REAL predictions",
+                    f"{real_count}/3"
+                )
 
             st.caption(
                 "Agreement means that the models produced "
@@ -430,13 +568,13 @@ elif page == "News Analysis":
             ):
 
                 st.write("""
-                Wahrify does not independently check:
+                Shynba does not independently check:
 
                 - Whether the author is trustworthy.
                 - Whether the information is supported by evidence.
                 - Whether the cited sources actually exist.
                 - Whether the article is up to date.
-                - Whether the statements are taken out of context.
+                - Whether statements are taken out of context.
 
                 Therefore, a classification cannot replace
                 independent fact-checking.
@@ -454,8 +592,8 @@ elif page == "News Analysis":
                 - The training data may not represent all news sources.
                 - The model may learn misleading text patterns.
                 - A genuine article may use language associated
-                  with the fake-news examples in the dataset.
-                - A misleading article may resemble the real-news
+                  with fake-news examples.
+                - A misleading article may resemble real-news
                   examples used during training.
 
                 All three models can also share limitations
@@ -479,7 +617,7 @@ elif page == "News Analysis":
                 """)
 
             st.info(
-                "Important: Wahrify is a machine learning "
+                "Important: Shynba is a machine learning "
                 "classification tool, not an independent "
                 "fact-checking service. Its predictions should "
                 "be treated as indicators, not conclusions."
@@ -491,6 +629,11 @@ elif page == "News Analysis":
 # =========================================================
 
 elif page == "Model Performance":
+
+    st.markdown(
+        '<p class="brand-accent">MODEL EVALUATION</p>',
+        unsafe_allow_html=True
+    )
 
     st.title("Model Performance")
 
@@ -622,14 +765,19 @@ elif page == "Model Performance":
 
 elif page == "About":
 
-    st.title("About Wahrify")
+    st.markdown(
+        '<p class="brand-accent">ABOUT THE PROJECT</p>',
+        unsafe_allow_html=True
+    )
+
+    st.title("About Shynba")
 
     st.subheader(
         "Erkennen. Analysieren. Hinterfragen."
     )
 
     st.write("""
-    Wahrify is a machine learning project focused on
+    Shynba is a machine learning project focused on
     English-language news classification.
 
     It demonstrates how natural language processing
@@ -684,8 +832,21 @@ elif page == "About":
     labeling errors, and patterns that do not generalize
     to new sources.
 
-    Wahrify does not independently verify claims,
+    Shynba does not independently verify claims,
     investigate sources, or establish factual accuracy.
+    """)
+
+    st.markdown("---")
+
+    st.subheader("Project Philosophy")
+
+    st.write("""
+    Technology can support critical thinking, but it
+    should not replace it.
+
+    Shynba encourages users to examine information,
+    question automated classifications, and verify
+    claims through independent sources.
     """)
 
 
@@ -695,7 +856,12 @@ elif page == "About":
 
 st.markdown("---")
 
-st.caption(
-    "Wahrify | AI-powered News Analysis | "
-    "A Machine Learning Portfolio Project"
+st.markdown(
+    """
+    <div class="shynba-footer">
+        <strong>SHYNBA</strong><br>
+        Is it really true?
+    </div>
+    """,
+    unsafe_allow_html=True
 )
