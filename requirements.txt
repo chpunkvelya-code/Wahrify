@@ -2,7 +2,7 @@ streamlit
 streamlit
 pandas
 joblib
-scikit-learn
+scikit-learn==1.9.1
 scipy
 requests
 beautifulsoup4
